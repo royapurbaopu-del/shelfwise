@@ -62,7 +62,7 @@ class SquareClient:
         req.add_header("Square-Version", SQUARE_VERSION)
         req.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=30, context=shop.config.ssl_context()) as resp:
                 return json.loads(resp.read() or b"{}")
         except urllib.error.HTTPError as e:
             detail = e.read().decode(errors="replace")

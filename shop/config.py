@@ -39,3 +39,20 @@ def save_env(values: dict, path: Path = ENV_PATH) -> None:
 
 
 load_env()
+
+
+def ssl_context():
+    """Trusted certificates for HTTPS calls (Square, Telegram).
+
+    Python from python.org doesn't use the Mac's certificates until its
+    "Install Certificates" step is run, which gives CERTIFICATE_VERIFY_FAILED.
+    certifi (installed with streamlit/requests) ships its own list, so use it.
+    """
+    import ssl
+
+    try:
+        import certifi
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        return ssl.create_default_context()

@@ -13,7 +13,7 @@ import sys
 import urllib.error
 import urllib.request
 
-from shop.config import ENV_PATH, save_env
+from shop.config import ENV_PATH, save_env, ssl_context
 
 SERVERS = {
     "sandbox": "https://connect.squareupsandbox.com/v2/locations",
@@ -32,7 +32,7 @@ def read_clipboard() -> str:
 def works_on(token: str, url: str) -> bool:
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "Square-Version": "2026-08-19"})
     try:
-        with urllib.request.urlopen(req, timeout=20):
+        with urllib.request.urlopen(req, timeout=20, context=ssl_context()):
             return True
     except urllib.error.HTTPError:
         return False

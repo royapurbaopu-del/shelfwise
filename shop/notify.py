@@ -27,7 +27,7 @@ import urllib.request
 from pathlib import Path
 
 from shop import config  # loads .env
-from shop.config import save_env
+from shop.config import save_env, ssl_context
 
 API = "https://api.telegram.org/bot{token}/{method}"
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -45,7 +45,7 @@ def _telegram(token: str, method: str, params: dict | None = None) -> dict:
     data = urllib.parse.urlencode(params or {}).encode()
     req = urllib.request.Request(API.format(token=token, method=method), data=data)
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with urllib.request.urlopen(req, timeout=20, context=ssl_context()) as resp:
             return json.loads(resp.read())
     except urllib.error.HTTPError as e:
         detail = json.loads(e.read() or b"{}").get("description", "")
