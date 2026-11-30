@@ -12,11 +12,13 @@ from shop.batches import add_delivery, recompute_batches
 
 st.set_page_config(page_title="ShelfWise", page_icon="🛒", layout="wide")
 
-try:
-    con = a.connect()
-except FileNotFoundError as e:
-    st.error(str(e))
-    st.stop()
+if not a.DB_PATH.exists():
+    # Fresh install or online demo: start with sample data so the dashboard isn't empty
+    from shop.generate_data import build
+
+    with st.spinner("Creating sample shop data…"):
+        build()
+con = a.connect()
 
 # ---- sidebar: data source + sync
 last_sync = con.execute("SELECT last_sync FROM sync_state WHERE source='square'").fetchone()
