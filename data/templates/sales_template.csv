@@ -1,0 +1,6 @@
+Date,Time,Receipt,Product name,Barcode,Quantity,Unit price,Payment
+28/11/2026,08:15,1001,Whole Milk 2pt,5000000000011,2,1.45,Card
+28/11/2026,08:15,1001,White Bread 800g,5000000000028,1,1.39,Card
+28/11/2026,12:40,1002,Basmati Rice 5kg,5000000000035,1,12.99,Cash
+29/11/2026,18:05,1003,Cola 2L,5000000000042,2,£2.19,Contactless card
+29/11/2026,18:05,1003,Whole Milk 2pt,5000000000011,1,1.45,Contactless card

@@ -40,6 +40,33 @@ with st.sidebar:
     else:
         st.caption("Set SQUARE_ACCESS_TOKEN to connect Square (see README).")
 
+    # Any other till: upload its CSV export
+    st.divider()
+    st.subheader("Import from CSV")
+    csv_sync = con.execute("SELECT last_sync FROM sync_state WHERE source='csv'").fetchone()
+    if csv_sync:
+        st.caption(f"Last CSV import {csv_sync[0][:16].replace('T', ' ')}")
+    products_file = st.file_uploader("Products CSV", type="csv", key="products_csv")
+    sales_file = st.file_uploader("Sales CSV", type="csv", key="sales_csv")
+    if (products_file or sales_file) and st.button("📥 Import"):
+        from shop.connectors.csv_import import CsvImportError, import_products, import_sales
+
+        try:
+            if products_file:
+                res = import_products(con, products_file)
+                st.success(f"{res['products']} products · {res['stock_levels']} stock levels")
+                for p in res["problems"][:5]:
+                    st.warning(p)
+            if sales_file:
+                res = import_sales(con, sales_file)
+                st.success(f"{res['sales_added']} new sales lines (of {res['rows_read']} rows)")
+                for p in res["problems"][:5]:
+                    st.warning(p)
+            recompute_batches(con)
+        except CsvImportError as e:
+            st.error(str(e))
+    st.caption("Column examples: data/templates/")
+
 st.title("🛒 ShelfWise")
 st.caption(f"{date.today():%A %d %B %Y}")
 

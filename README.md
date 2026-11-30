@@ -1,4 +1,4 @@
-# 🛒 Shop Assistant
+# 🛒 ShelfWise
 
 A smart layer on top of a shop's till (EPOS). It reads sales and stock from the till and tells the owner:
 
@@ -9,7 +9,7 @@ A smart layer on top of a shop's till (EPOS). It reads sales and stock from the 
 - 🗑️ **Waste**: expired stock thrown away and its cost
 - 📱 **Daily message**: a short morning summary, ready for WhatsApp
 
-Works with **sample data** today and with **Square** (connector included). More tills come later (Epos Now, ICRTouch, CSV upload); they only need to fill the same database tables.
+Works with **sample data**, **Square** (live connector) and **any other till via CSV export** (Epos Now, ICRTouch, SumUp, Zettle…). Every source fills the same database tables.
 
 ---
 
@@ -21,9 +21,9 @@ Works with **sample data** today and with **Square** (connector included). More 
    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
    ```
 3. Install Python and Git: `brew install python git`
-4. Unzip `shop-assistant.zip` into Documents, then:
+4. Go to the project folder and create the environment:
    ```
-   cd ~/Documents/shop-assistant
+   cd ~/Desktop/shelfwise
    python3 -m venv .venv
    source .venv/bin/activate
    pip install -r requirements.txt
@@ -64,20 +64,39 @@ streamlit run app.py              # dashboard in your browser (Ctrl + C to stop)
 For a real shop later: same steps with the **Production** token and `SQUARE_ENV="production"`.
 Never share tokens or put them in the code.
 
-## 4. Tests
+## 4. Import from any till (CSV)
+
+Export products and/or sales from the till as CSV, then either:
+- in the dashboard sidebar: **Import from CSV** → choose files → **📥 Import**, or
+- in Terminal:
+  ```
+  python -m shop.connectors.csv_import --products products.csv --sales sales.csv
+  ```
+
+Column names are matched loosely (e.g. `Item`, `Product name` → product; `Sell price`, `Price` → price).
+UK dates (`28/11/2026`) and `£` signs are handled. Re-importing the same file never double-counts.
+See `data/templates/` for example files.
+
+| File | Required columns | Optional |
+|---|---|---|
+| Products | name, sell price | category, cost price, barcode, stock, supplier, delivery every days |
+| Sales | date (+ time), quantity, product name *or* barcode, unit price *or* line total | receipt, payment (card/cash) |
+
+## 5. Tests
 
 ```
 python -m pytest -q
 ```
-The tests use fake Square responses, so they run without internet.
+Tests use fake Square responses and small hand-made data, so they run without internet.
 
 ## Project structure
 
 ```
-shop-assistant/
+shelfwise/
 ├── app.py                      # Streamlit dashboard (incl. delivery check-in form)
 ├── requirements.txt
-├── data/shop.db                # SQLite database (created by generate_data or sync)
+├── data/shop.db                # SQLite database (created by generate_data, sync or CSV import)
+├── data/templates/             # example CSV files for import
 ├── shop/
 │   ├── db.py                   # database schema shared by all data sources
 │   ├── generate_data.py        # sample data
@@ -85,9 +104,10 @@ shop-assistant/
 │   ├── batches.py              # delivery check-in, FEFO stock rotation, expired → waste
 │   ├── sync.py                 # python -m shop.sync
 │   └── connectors/
+│       ├── csv_import.py       # CSV export from any till → shop.db
 │       ├── square.py           # Square API → shop.db
 │       └── square_seed.py      # fills a Square sandbox with test data
-└── tests/test_square_connector.py
+└── tests/                      # analytics, CSV import, Square connector
 ```
 
 ## How Square data is used
@@ -105,4 +125,4 @@ shop-assistant/
 - Refunds/returns are not yet subtracted from sales
 - Promotions are not yet read from Square discounts (sample data only)
 - Daily message is shown, not yet sent automatically (WhatsApp/Telegram next)
-- Next connectors: Epos Now, ICRTouch, CSV upload
+- Direct API connectors for Epos Now / ICRTouch (CSV works meanwhile)

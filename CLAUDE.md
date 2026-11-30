@@ -36,5 +36,8 @@ Goal: a simple, reliable product I can sell to many small shops.
 
 ## Current status
 <!-- Update this section as the project moves forward -->
-- Stage: just starting – setting up the project structure.
-- Next goal: first prototype that reads sample sales data and shows stock levels.
+- Stage: working prototype – Streamlit dashboard (expiry, reorder, promotions, waste,
+  daily message), sample data, Square connector, CSV import for any till. 17 tests pass.
+- Code lives in `shop/` (not `src/`); Python env is `.venv` (`source .venv/bin/activate`).
+- Next ideas: subtract refunds, send the daily message automatically (WhatsApp/Telegram),
+  read Square discounts as promotions.
