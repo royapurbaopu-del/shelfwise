@@ -7,7 +7,8 @@ A smart layer on top of a shop's till (EPOS). It reads sales and stock from the 
 - 📦 **Reorder**: what will run out before the next delivery, with a suggested quantity
 - 🏷️ **Promotions**: whether each offer made more profit or lost money
 - 🗑️ **Waste**: expired stock thrown away and its cost
-- 📱 **Daily message**: a short morning summary, ready for WhatsApp
+- ↩️ **Refunds**: taken off sales automatically (Square returns, CSV refund lines)
+- 📱 **Daily message**: a short morning summary, sent to the owner's phone on Telegram every morning
 
 Works with **sample data**, **Square** (live connector) and **any other till via CSV export** (Epos Now, ICRTouch, SumUp, Zettle…). Every source fills the same database tables.
 
@@ -73,6 +74,7 @@ Export products and/or sales from the till as CSV, then either:
   python -m shop.connectors.csv_import --products products.csv --sales sales.csv
   ```
 
+Refunds are recognised by a negative quantity or amount, or a `Type` column saying Refund/Return.
 Column names are matched loosely (e.g. `Item`, `Product name` → product; `Sell price`, `Price` → price).
 UK dates (`28/11/2026`) and `£` signs are handled. Re-importing the same file never double-counts.
 See `data/templates/` for example files.
@@ -82,7 +84,19 @@ See `data/templates/` for example files.
 | Products | name, sell price | category, cost price, barcode, stock, supplier, delivery every days |
 | Sales | date (+ time), quantity, product name *or* barcode, unit price *or* line total | receipt, payment (card/cash) |
 
-## 5. Tests
+## 5. Daily message on your phone (Telegram, free)
+
+```
+python -m shop.notify --setup            # once: create a bot with @BotFather, follow the prompts
+python -m shop.notify --dry-run          # preview the message
+python -m shop.notify                    # send now (syncs Square first if connected)
+python -m shop.notify --schedule 07:30   # send every morning (runs on wake if the Mac was asleep)
+python -m shop.notify --unschedule       # stop
+```
+The bot token and chat id are saved in `.env` (private, not in Git). Log: `data/notify.log`.
+Why Telegram and not WhatsApp: WhatsApp's API needs a verified Meta Business account and a paid number.
+
+## 6. Tests
 
 ```
 python -m pytest -q
@@ -103,6 +117,7 @@ shelfwise/
 │   ├── analytics.py            # expiry, reorder, promotions, waste, daily summary
 │   ├── batches.py              # delivery check-in, FEFO stock rotation, expired → waste
 │   ├── sync.py                 # python -m shop.sync
+│   ├── notify.py               # daily message → Telegram (+ daily schedule)
 │   └── connectors/
 │       ├── csv_import.py       # CSV export from any till → shop.db
 │       ├── square.py           # Square API → shop.db
@@ -118,11 +133,13 @@ shelfwise/
 | Vendor unit cost | product cost (if missing: estimated at 70% of price, flagged) |
 | Inventory counts (IN_STOCK) | stock levels → reorder alerts |
 | Completed orders | sales (price after discounts, card/cash) |
+| Returns | refunds (negative sales, same card/cash as the original) |
+| Item discounts & automatic pricing rules | promotions (basket-wide discounts ignored) |
 | *(not in Square)* | expiry dates → from Delivery check-in |
 
 ## Known limits (next steps)
 
-- Refunds/returns are not yet subtracted from sales
-- Promotions are not yet read from Square discounts (sample data only)
-- Daily message is shown, not yet sent automatically (WhatsApp/Telegram next)
+- Returned items are netted off sales but not added back to stock batches (food returns are usually binned)
+- Promotions from CSV tills aren't detected yet (Square only)
+- WhatsApp sending (needs a Meta Business account); Telegram works now
 - Direct API connectors for Epos Now / ICRTouch (CSV works meanwhile)

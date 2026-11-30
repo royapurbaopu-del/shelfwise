@@ -154,4 +154,16 @@ with tabs[5]:
 
 with tabs[6]:
     st.write("This is the message the owner will receive every morning:")
-    st.code(a.daily_summary(con), language=None)
+    message = a.daily_summary(con)
+    st.code(message, language=None)
+    if os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("TELEGRAM_CHAT_ID"):
+        if st.button("📲 Send to Telegram now"):
+            from shop.notify import NotifyError, send_telegram
+
+            try:
+                send_telegram(message)
+                st.success("Sent ✅")
+            except NotifyError as e:
+                st.error(str(e))
+    else:
+        st.caption("To get this on your phone every morning: `python -m shop.notify --setup` (see README).")
