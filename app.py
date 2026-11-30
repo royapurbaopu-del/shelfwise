@@ -6,6 +6,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+import shop.config  # noqa: F401  (loads the private .env file: Square + Telegram settings)
 from shop import analytics as a
 from shop.batches import add_delivery, recompute_batches
 
