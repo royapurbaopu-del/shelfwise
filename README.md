@@ -41,7 +41,7 @@ streamlit run app.py              # dashboard in your browser (Ctrl + C to stop)
 ## 3. Connect Square (test account, free)
 
 1. Go to **developer.squareup.com** → sign up (choose United Kingdom).
-2. **Create an application** (any name, e.g. "Shop Assistant").
+2. **Create an application** (any name, e.g. "ShelfWise").
 3. Open the app → **Credentials** → switch to **Sandbox** → copy the **Sandbox access token**.
 4. In Terminal (same window each time, or add these lines to `~/.zshrc`):
    ```
@@ -52,7 +52,7 @@ streamlit run app.py              # dashboard in your browser (Ctrl + C to stop)
    ```
    python -m shop.connectors.square_seed
    ```
-6. Copy Square data into the Shop Assistant and open the dashboard:
+6. Copy Square data into ShelfWise and open the dashboard:
    ```
    rm -f data/shop.db                # remove the sample data first
    python -m shop.sync --days 7
@@ -112,7 +112,7 @@ shelfwise/
 
 ## How Square data is used
 
-| Square | Shop Assistant |
+| Square | ShelfWise |
 |---|---|
 | Catalog items & variations | products (price, category, barcode) |
 | Vendor unit cost | product cost (if missing: estimated at 70% of price, flagged) |
