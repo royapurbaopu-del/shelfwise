@@ -8,6 +8,10 @@ Setup (once):
 Run:
     python -m shop.sync --days 90
 
+Refunds/returns are saved as negative sales lines. Item discounts and automatic
+pricing rules (e.g. "Meal deal") become promotions, so the Promotions tab can
+judge them.
+
 Square does not record expiry dates or (reliably) cost prices:
   * expiry dates come from our Delivery check-in screen
   * cost prices come from Square vendor information when set; otherwise we estimate
@@ -170,32 +174,87 @@ def _payment_method(order: dict) -> str:
     return {"CARD": "card", "CASH": "cash"}.get(main.get("type"), "other")
 
 
+def _line_discount(order_discounts: dict, li: dict) -> tuple[str | None, str | None]:
+    """Which product promotion (if any) was applied to this line: (key, name).
+
+    Basket-wide discounts (e.g. a staff 10% on the whole order) are not product
+    promotions, so only item discounts and automatic pricing rules count.
+    """
+    for applied in li.get("applied_discounts") or []:
+        d = order_discounts.get(applied.get("discount_uid"), {})
+        if d.get("scope") == "ORDER" and not d.get("pricing_rule_id"):
+            continue
+        key = d.get("pricing_rule_id") or d.get("catalog_object_id") or d.get("name")
+        if key:
+            return key, d.get("name") or "Square discount"
+    return None, None
+
+
 def map_orders(orders: list[dict]) -> list[dict]:
-    """Square COMPLETED orders → one sales row per line item, in shop-local time."""
+    """Square COMPLETED orders → one sales row per line item, in shop-local time.
+
+    Returns (refunds) become rows with a negative quantity, so every total
+    in ShelfWise automatically nets them off.
+    """
     rows = []
     for o in orders:
         closed = o.get("closed_at") or o.get("created_at")
         ts = datetime.fromisoformat(closed.replace("Z", "+00:00")).astimezone(SHOP_TZ)
+        stamp = ts.strftime("%Y-%m-%d %H:%M:%S")
         pay = _payment_method(o)
+        discounts = {d.get("uid"): d for d in o.get("discounts") or []}
         for li in o.get("line_items", []):
             qty = float(li.get("quantity", "1"))
             if qty == 0:
                 continue
             total = _money(li.get("total_money"))
+            base = _money(li.get("base_price_money"))
             if total is None:
-                total = (_money(li.get("base_price_money")) or 0) * qty
+                total = (base or 0) * qty
+            promo_key, promo_name = _line_discount(discounts, li)
+            promo_pct = None
+            if promo_key and base:
+                promo_pct = round((1 - total / (base * qty)) * 100, 1)
             rows.append(
                 {
                     "external_line_id": li.get("uid") and f"{o['id']}:{li['uid']}",
                     "receipt_id": o["id"],
                     "variation_id": li.get("catalog_object_id"),
                     "name": li.get("name", "Custom amount"),
-                    "ts": ts.strftime("%Y-%m-%d %H:%M:%S"),
+                    "ts": stamp,
                     "qty": qty,
                     "unit_price": round(total / qty, 4),
                     "payment_method": pay,
+                    "promo_key": promo_key,
+                    "promo_name": promo_name,
+                    "promo_pct": promo_pct,
                 }
             )
+        for ret in o.get("returns") or []:
+            for li in ret.get("return_line_items") or []:
+                qty = float(li.get("quantity", "1"))
+                if qty == 0:
+                    continue
+                total = _money(li.get("total_money"))
+                if total is None:
+                    total = (_money(li.get("base_price_money")) or 0) * qty
+                rows.append(
+                    {
+                        "external_line_id": li.get("uid") and f"{o['id']}:return:{li['uid']}",
+                        "receipt_id": o["id"],
+                        "variation_id": li.get("catalog_object_id"),
+                        "name": li.get("name", "Custom amount"),
+                        "ts": stamp,
+                        "qty": -qty,
+                        "unit_price": round(total / qty, 4),
+                        # money goes back the way it was paid; looked up from the original sale
+                        "payment_method": pay if o.get("tenders") else None,
+                        "refund_of": ret.get("source_order_id"),
+                        "promo_key": None,
+                        "promo_name": None,
+                        "promo_pct": None,
+                    }
+                )
     return rows
 
 
@@ -233,6 +292,7 @@ def write_stock_levels(con, counts: list[dict], id_map: dict[str, int]) -> int:
 
 def write_sales(con, rows: list[dict], id_map: dict[str, int]) -> int:
     before = con.execute("SELECT COUNT(*) FROM sales").fetchone()[0]
+    promo_names: dict[str, str] = {}
     for r in rows:
         pid = id_map.get(r["variation_id"])
         if pid is None:  # custom amount / deleted item → keep it under a placeholder product
@@ -241,12 +301,69 @@ def write_sales(con, rows: list[dict], id_map: dict[str, int]) -> int:
                 (r["name"], "Other", f"custom:{r['name']}"),
             )
             pid = con.execute("SELECT product_id FROM products WHERE external_id=?", (f"custom:{r['name']}",)).fetchone()[0]
+        pay = r["payment_method"]
+        if pay is None:  # refund: same method as the original sale (cash back from the till, or card)
+            row = con.execute("SELECT payment_method FROM sales WHERE receipt_id=? LIMIT 1",
+                              (r.get("refund_of"),)).fetchone()
+            pay = row[0] if row else "other"
         con.execute(
-            """INSERT OR IGNORE INTO sales (ts, receipt_id, product_id, qty, unit_price, payment_method, external_line_id)
-               VALUES (?,?,?,?,?,?,?)""",
-            (r["ts"], r["receipt_id"], pid, r["qty"], r["unit_price"], r["payment_method"], r["external_line_id"]),
+            """INSERT OR IGNORE INTO sales (ts, receipt_id, product_id, qty, unit_price, payment_method,
+                                            external_line_id, promo_key, promo_pct)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            (r["ts"], r["receipt_id"], pid, r["qty"], r["unit_price"], pay, r["external_line_id"],
+             r.get("promo_key"), r.get("promo_pct")),
         )
+        if r.get("promo_key"):
+            promo_names[r["promo_key"]] = r["promo_name"]
+    rebuild_promotions(con, promo_names)
     return con.execute("SELECT COUNT(*) FROM sales").fetchone()[0] - before
+
+
+PROMO_GAP_DAYS = 7  # a discount unused for more than a week = the next promotion is a separate one
+
+
+def rebuild_promotions(con, names: dict[str, str] | None = None) -> int:
+    """Turn discounted sales lines into promotion periods (one per product, discount and run of dates).
+
+    Built from the whole sales table, so re-syncing or syncing a shorter window
+    never cuts a promotion short.
+    """
+    names = names or {}
+    rows = con.execute(
+        """SELECT s.product_id, s.promo_key, date(s.ts) d, AVG(s.promo_pct), p.external_id
+           FROM sales s JOIN products p USING(product_id)
+           WHERE s.promo_key IS NOT NULL AND s.qty > 0
+           GROUP BY s.product_id, s.promo_key, d ORDER BY s.product_id, s.promo_key, d"""
+    ).fetchall()
+    periods: list[dict] = []
+    for pid, key, d, pct, ext in rows:
+        day = datetime.fromisoformat(d).date()
+        last = periods[-1] if periods else None
+        if last and last["pid"] == pid and last["key"] == key and (day - last["end"]).days <= PROMO_GAP_DAYS:
+            last["end"] = day
+            last["pcts"].append(pct or 0)
+        else:
+            periods.append({"pid": pid, "key": key, "ext": ext, "start": day, "end": day, "pcts": [pct or 0]})
+
+    for per in periods:
+        ext_id = f"square:{per['key']}:{per['ext']}:{per['start']}"
+        old_name = con.execute("SELECT name FROM promotions WHERE external_id=?", (ext_id,)).fetchone()
+        con.execute(
+            """INSERT INTO promotions (product_id, start_date, end_date, discount_pct, name, external_id)
+               VALUES (?,?,?,?,?,?)
+               ON CONFLICT(external_id) DO UPDATE SET end_date=excluded.end_date,
+                 discount_pct=excluded.discount_pct, name=excluded.name""",
+            (per["pid"], per["start"].isoformat(), per["end"].isoformat(),
+             round(sum(per["pcts"]) / len(per["pcts"]), 1),
+             names.get(per["key"]) or (old_name[0] if old_name else "Square discount"), ext_id),
+        )
+        promo_id = con.execute("SELECT promo_id FROM promotions WHERE external_id=?", (ext_id,)).fetchone()[0]
+        con.execute(
+            """UPDATE sales SET promo_id=? WHERE product_id=? AND promo_key=?
+               AND date(ts) BETWEEN ? AND ?""",
+            (promo_id, per["pid"], per["key"], per["start"].isoformat(), per["end"].isoformat()),
+        )
+    return len(periods)
 
 
 def sync(con, client: SquareClient | None = None, days: int = 90) -> dict:
@@ -277,4 +394,5 @@ def sync(con, client: SquareClient | None = None, days: int = 90) -> dict:
         "stock_levels": n_stock,
         "orders": len(orders),
         "new_sales_lines": n_sales,
+        "promotions": con.execute("SELECT COUNT(*) FROM promotions WHERE external_id LIKE 'square:%'").fetchone()[0],
     }

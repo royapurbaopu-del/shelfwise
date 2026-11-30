@@ -1,5 +1,8 @@
 """Core shop intelligence: expiry, reorder, promotions, waste, daily summary.
 
+Refunds are stored as sales lines with a negative quantity, so every SUM below
+gives net figures (sales minus refunds) without extra work.
+
 All functions read from the SQLite database and return pandas DataFrames,
 so the same logic works later when data comes from the real EPOS (Square, etc.).
 """
@@ -102,7 +105,7 @@ def promo_performance(con, baseline_days: int = 28) -> pd.DataFrame:
     promos = _q(
         con,
         """SELECT pr.promo_id, p.product_id, p.name, pr.start_date, pr.end_date,
-                  pr.discount_pct, p.unit_cost
+                  pr.discount_pct, p.unit_cost, pr.name AS promo_name
            FROM promotions pr JOIN products p USING(product_id) ORDER BY pr.start_date""",
     )
     rows = []
@@ -123,7 +126,7 @@ def promo_performance(con, baseline_days: int = 28) -> pd.DataFrame:
             ).iloc[0]
             units = s.units or 0
             revenue = s.revenue or 0.0
-            return units, revenue, revenue - units * r.unit_cost
+            return units, revenue, revenue - units * (r.unit_cost or 0)
 
         bu, br, bp = agg(b_start, start - pd.Timedelta(days=1))
         pu, prv, pp = agg(start, last_day)
@@ -134,6 +137,7 @@ def promo_performance(con, baseline_days: int = 28) -> pd.DataFrame:
         rows.append(
             {
                 "product": r.name,
+                "promotion": r.promo_name or "",
                 "dates": f"{r.start_date} → {r.end_date}",
                 "discount_%": r.discount_pct,
                 "units/day before": round(base_units_day, 1),
@@ -167,7 +171,7 @@ def daily_sales(con, days: int = 60) -> pd.DataFrame:
         con,
         """SELECT date(s.ts) day, SUM(s.qty*s.unit_price) revenue,
                   SUM(s.qty*(s.unit_price - p.unit_cost)) gross_profit,
-                  COUNT(DISTINCT s.receipt_id) transactions
+                  COUNT(DISTINCT CASE WHEN s.qty > 0 THEN s.receipt_id END) transactions
            FROM sales s JOIN products p USING(product_id)
            WHERE date(s.ts) >= ? GROUP BY day ORDER BY day""",
         (since,),
@@ -194,14 +198,16 @@ def day_totals(con, d: date) -> dict:
         """SELECT COALESCE(SUM(qty*unit_price),0) revenue,
                   COALESCE(SUM(CASE WHEN payment_method='card' THEN qty*unit_price END),0) card,
                   COALESCE(SUM(CASE WHEN payment_method='cash' THEN qty*unit_price END),0) cash,
-                  COUNT(DISTINCT receipt_id) transactions
+                  COALESCE(-SUM(CASE WHEN qty < 0 THEN qty*unit_price END),0) refunds,
+                  COALESCE(-SUM(CASE WHEN qty < 0 THEN qty END),0) refund_items,
+                  COUNT(DISTINCT CASE WHEN qty > 0 THEN receipt_id END) transactions
            FROM sales WHERE date(ts)=?""",
         (d.isoformat(),),
     ).iloc[0]
     top = _q(
         con,
         """SELECT p.name, SUM(s.qty) units FROM sales s JOIN products p USING(product_id)
-           WHERE date(s.ts)=? GROUP BY p.name ORDER BY units DESC LIMIT 5""",
+           WHERE date(s.ts)=? GROUP BY p.name HAVING units > 0 ORDER BY units DESC LIMIT 5""",
         (d.isoformat(),),
     )
     return {**row.to_dict(), "top": top}
@@ -225,6 +231,10 @@ def daily_summary(con, today: date | None = None) -> str:
         "",
         f"💷 Sales: £{yt['revenue']:,.2f} {trend}".rstrip(),
         f"🧾 Transactions: {int(yt['transactions'])}",
+    ]
+    if yt["refunds"]:
+        lines.append(f"↩️ Refunds: £{yt['refunds']:,.2f} ({int(yt['refund_items'])} items, already taken off sales)")
+    lines += [
         f"💳 Card £{yt['card']:,.2f} | 💵 Cash £{yt['cash']:,.2f} (cash expected in till)",
         "",
         "🏆 *Top 5 products*",

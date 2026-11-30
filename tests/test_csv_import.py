@@ -63,3 +63,19 @@ def test_bad_rows_reported_not_crashing(con):
 def test_missing_column_gives_clear_error(con):
     with pytest.raises(CsvImportError, match="unit_price"):
         import_products(con, io.StringIO("name,category\nMilk,Dairy\n"))
+
+
+def test_refunds_in_all_three_till_styles_are_negative(con):
+    # negative qty, negative line total, and a Type column saying "Refund"
+    csv = (
+        "Date,Item,Quantity,Line total,Type,Payment\n"
+        "2026-11-29 10:00,Milk,3,4.35,Sale,Cash\n"
+        "2026-11-29 11:00,Milk,-1,-1.45,Refund,Cash\n"
+        "2026-11-29 12:00,Milk,1,-1.45,,Cash\n"
+        "2026-11-29 13:00,Milk,1,1.45,Return,Cash\n"
+    )
+    import_sales(con, io.StringIO(csv))
+    rows = con.execute("SELECT qty, unit_price FROM sales ORDER BY ts").fetchall()
+    assert rows == [(3, 1.45), (-1, 1.45), (-1, 1.45), (-1, 1.45)]
+    # net: 3 sold − 3 refunded = £0
+    assert round(con.execute("SELECT SUM(qty*unit_price) FROM sales").fetchone()[0], 2) == 0

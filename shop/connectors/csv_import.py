@@ -8,6 +8,8 @@ differences between tills don't matter. See data/templates/ for examples.
     python -m shop.connectors.csv_import --products products.csv --sales sales.csv
 
 Re-importing the same file is safe: sales already imported are skipped.
+Refunds are recognised by a negative quantity or amount, or a "Type" column
+saying Refund/Return, and saved as negative sales so totals are net.
 """
 from __future__ import annotations
 
@@ -40,7 +42,9 @@ SALES_COLUMNS = {
     "unit_price": ["unit_price", "price", "unit price", "price paid"],
     "total": ["total", "line total", "amount", "net sales", "gross sales"],
     "payment_method": ["payment_method", "payment", "payment type", "tender", "paid by"],
+    "line_type": ["type", "line type", "transaction type", "sale type", "sale/refund"],
 }
+REFUND_WORDS = ("refund", "return")
 
 
 class CsvImportError(ValueError):
@@ -177,7 +181,13 @@ def import_sales(con, source) -> dict:
     price = _money(df["unit_price"]) if "unit_price" in df else pd.Series(float("nan"), index=df.index)
     if "total" in df:  # fill missing unit prices from the line total
         price = price.fillna(_money(df["total"]) / df["qty"])
-    df["unit_price"] = price.round(2)
+    # Refunds: tills show them as negative qty, negative amount, or Type = "Refund".
+    # We always store them as negative qty × positive price.
+    is_refund = (df["qty"] < 0) | (price < 0)
+    if "line_type" in df:
+        is_refund |= df["line_type"].astype(str).str.lower().str.contains("|".join(REFUND_WORDS))
+    df["qty"] = df["qty"].abs().where(~is_refund, -df["qty"].abs())
+    df["unit_price"] = price.abs().round(2)
 
     problems, added, seen = [], 0, {}
     product_cache: dict[tuple, int] = {}

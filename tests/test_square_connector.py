@@ -150,3 +150,77 @@ def test_delivery_checkin_expiry_and_waste(con):
     assert list(exp["qty"]) == [10]
     # running again must not double-count waste
     assert recompute_batches(con)["expired_batches_logged"] == 0
+
+
+# ---------------------------------------------------------------- refunds and promotions
+def refund_order(oid, closed, source, var, qty, unit_pence):
+    """A Square return: a separate order whose `returns` point at the original order."""
+    return {
+        "id": oid, "state": "COMPLETED", "closed_at": iso(closed), "line_items": [],
+        "returns": [{"uid": "r", "source_order_id": source, "return_line_items": [{
+            "uid": "rl", "catalog_object_id": var, "quantity": str(qty), "name": var,
+            "base_price_money": {"amount": unit_pence, "currency": "GBP"},
+            "total_money": {"amount": unit_pence * qty, "currency": "GBP"},
+        }]}],
+    }
+
+
+def promo_order(oid, closed, var, qty, unit_pence, pct, scope="LINE_ITEM", name="Milk deal"):
+    off = round(unit_pence * qty * pct / 100)
+    return {
+        "id": oid, "state": "COMPLETED", "closed_at": iso(closed),
+        "discounts": [{"uid": "d1", "name": name, "type": "FIXED_PERCENTAGE", "percentage": str(pct),
+                       "catalog_object_id": f"DISC_{name}", "scope": scope}],
+        "line_items": [{**line("a", var, qty, unit_pence, off), "applied_discounts": [{"discount_uid": "d1"}]}],
+        "tenders": [{"type": "CARD", "amount_money": {"amount": unit_pence * qty - off}}],
+    }
+
+
+def test_refund_is_negative_and_uses_original_payment(con):
+    # ORD2 was paid cash yesterday; 1 milk is returned an hour later
+    refund = refund_order("RET1", NOW - timedelta(days=1), "ORD2", "VAR_MILK_2PT", 1, 145)
+    client = FakeClient()
+    client.completed_orders = lambda *a: ORDERS + [refund]
+    square.sync(con, client=client, days=30)
+
+    row = con.execute("SELECT qty, unit_price, payment_method FROM sales WHERE receipt_id='RET1'").fetchone()
+    assert row == (-1, 1.45, "cash")
+    totals = analytics.day_totals(con, date.today() - timedelta(days=1))
+    assert round(totals["revenue"], 2) == round(4 * 1.45 + 10.99, 2)   # 5 milk − 1 returned
+    assert round(totals["cash"], 2) == 1.45                            # 2.90 taken − 1.45 given back
+    assert totals["refunds"] == 1.45 and totals["refund_items"] == 1
+    assert totals["transactions"] == 2                                  # refund isn't a customer visit
+    assert "Refunds: £1.45" in analytics.daily_summary(con)
+
+
+def test_square_discounts_become_promotions(con):
+    today = NOW.replace(hour=12)
+    orders = [
+        # 20% "Milk deal" on 3 days in a row, then again 3 weeks later → two separate promotions
+        promo_order("P1", today - timedelta(days=30), "VAR_MILK_2PT", 2, 145, 20),
+        promo_order("P2", today - timedelta(days=29), "VAR_MILK_2PT", 2, 145, 20),
+        promo_order("P3", today - timedelta(days=28), "VAR_MILK_2PT", 1, 145, 20),
+        promo_order("P4", today - timedelta(days=5), "VAR_MILK_2PT", 1, 145, 20),
+        # a whole-basket staff discount is not a product promotion
+        promo_order("P5", today - timedelta(days=2), "VAR_RICE_5", 1, 1299, 10, scope="ORDER", name="Staff"),
+    ]
+    client = FakeClient()
+    client.completed_orders = lambda *a: orders
+    res = square.sync(con, client=client, days=40)
+    assert res["promotions"] == 2
+
+    promos = con.execute("SELECT name, start_date, end_date, discount_pct FROM promotions ORDER BY start_date").fetchall()
+    first = (today - timedelta(days=30)).astimezone(square.SHOP_TZ).date().isoformat()
+    third = (today - timedelta(days=28)).astimezone(square.SHOP_TZ).date().isoformat()
+    assert promos[0] == ("Milk deal", first, third, 20.0)
+    # each discounted sale is linked to its promotion
+    assert con.execute("SELECT COUNT(*) FROM sales WHERE promo_id IS NOT NULL").fetchone()[0] == 4
+
+    # syncing again (or a shorter window) doesn't duplicate or shorten them
+    client.completed_orders = lambda *a: orders[2:]
+    square.sync(con, client=client, days=40)
+    assert con.execute("SELECT COUNT(*) FROM promotions").fetchone()[0] == 2
+    assert con.execute("SELECT start_date FROM promotions ORDER BY start_date").fetchone()[0] == first
+
+    perf = analytics.promo_performance(con)
+    assert list(perf["promotion"]) == ["Milk deal", "Milk deal"]
