@@ -37,9 +37,13 @@ Goal: a simple, reliable product I can sell to many small shops.
 ## Current status
 <!-- Update this section as the project moves forward -->
 - Stage: working prototype – Streamlit dashboard (expiry, reorder, promotions, waste,
-  daily message), sample data, Square connector, CSV import for any till. 24 tests pass.
+  daily message), sample data, Square connector, CSV import for any till. 25 tests pass.
 - Refunds stored as negative-qty sales lines; Square discounts → promotions;
-  daily message sent to Telegram (`python -m shop.notify`, launchd schedule).
+  daily message sent to Telegram (`python -m shop.notify`, launchd at 07:30 with retries).
 - Code lives in `shop/` (not `src/`); Python env is `.venv` (`source .venv/bin/activate`).
-- Next ideas: push to a private GitHub repo (no remote yet), detect promotions in CSV
-  imports, direct Epos Now API connector, WhatsApp sending, multi-shop support for selling.
+- GitHub: github.com/royapurbaopu-del/shelfwise (PUBLIC, so Streamlit Cloud can read it).
+  Online demo (sample data only): https://shelfwise-roy.streamlit.app – redeploys on every push.
+- To do: replace the GitHub token and Telegram bot token (both were pasted in chat);
+  help Apurba make a presentation on ShelfWise and how to run it.
+- Next ideas: detect promotions in CSV imports, direct Epos Now API connector,
+  WhatsApp sending, multi-shop support for selling.
