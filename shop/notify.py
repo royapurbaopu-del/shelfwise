@@ -127,7 +127,12 @@ def schedule(hhmm: str) -> None:
     PLIST_PATH.parent.mkdir(parents=True, exist_ok=True)
     plist = {
         "Label": LAUNCH_LABEL,
-        "ProgramArguments": [sys.executable, "-m", "shop.notify"],
+        # Retry up to 3 times, 1 minute apart: right after the Mac wakes, Wi-Fi or
+        # even Python's start-up can fail once. Stops as soon as one send works.
+        "ProgramArguments": [
+            "/bin/sh", "-c",
+            f'for i in 1 2 3; do "{sys.executable}" -m shop.notify && exit 0; sleep 60; done; exit 1',
+        ],
         "WorkingDirectory": str(PROJECT_DIR),
         "StartCalendarInterval": {"Hour": hour, "Minute": minute},
         "StandardOutPath": str(LOG_PATH),
