@@ -135,7 +135,7 @@ def build(db_path: Path = DB_PATH, days: int = DAYS, seed: int = SEED) -> Path:
         e = s + timedelta(days=length - 1)
         promo_rows.append((pid, name_to_id[pname], s, e, pct))
         cur.execute(
-            "INSERT INTO promotions VALUES (?,?,?,?,?)",
+            "INSERT INTO promotions (promo_id, product_id, start_date, end_date, discount_pct) VALUES (?,?,?,?,?)",
             (pid, name_to_id[pname], s.isoformat(), e.isoformat(), pct),
         )
 
@@ -201,7 +201,7 @@ def build(db_path: Path = DB_PATH, days: int = DAYS, seed: int = SEED) -> Path:
         cost = CATALOG[pid - 1][2]
         for bid, expiry, left, received, qty_received in blist:
             cur.execute(
-                "INSERT INTO stock_batches VALUES (?,?,?,?,?,?,?)",
+                "INSERT INTO stock_batches (batch_id, product_id, received_date, expiry_date, qty_received, qty_remaining, unit_cost) VALUES (?,?,?,?,?,?,?)",
                 (bid, pid, received.isoformat(), expiry.isoformat(), qty_received, left, cost),
             )
     cur.execute(
